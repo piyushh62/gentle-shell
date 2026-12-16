@@ -2026,10 +2026,10 @@ export async function fetchNanUsage(apiKey: string | undefined, fetchFn: typeof 
 // A registered source is foreign code running inside a fire-and-forget
 // refresh: it must degrade exactly like the built-in fetchers above, never
 // throw past this call, and never leave an unhandled rejection behind.
-async function fetchFromSource(source: UsageSource, apiKey: string | undefined, fetchFn: typeof fetch, now: number): Promise<ProviderUsage | undefined> {
+async function fetchFromSource(source: UsageSource, apiKey: string | undefined, fetchFn: typeof fetch, now: number): Promise<ProviderUsage | "pending" | undefined> {
 	try {
 		const result = await source.fetch(apiKey, fetchFn, now);
-		return result === undefined ? undefined : parseProviderUsage(result, source.provider);
+		return result === undefined ? "pending" : parseProviderUsage(result, source.provider);
 	} catch {
 		return undefined;
 	}
@@ -2090,7 +2090,7 @@ export default function gentleShell(pi: ExtensionAPI, env: NodeJS.ProcessEnv = p
 	// The 5-minute rule is per provider: one provider's fetch cannot leave the
 	// next one waiting for an interval it never used.
 	const usageFetchedAt = new Map<string, number>();
-	// Actual failures, per provider: a refresh that settled without a snapshot.
+	// Actual failures, per provider: a refresh that failed or timed out.
 	// In-flight fetches are never in here, so they cannot read as failed; a
 	// successful refresh (or a snapshot otherwise recorded) clears the provider.
 	const usageFailures = new Set<string>();
@@ -2202,6 +2202,13 @@ export default function gentleShell(pi: ExtensionAPI, env: NodeJS.ProcessEnv = p
 		// provider failed after its replacement succeeded.
 		if (usageGenerations.get(provider) !== generation) return false;
 		if (source && usageSources.get(provider) !== source) return false;
+		// A registered source may legitimately have nothing to show yet. Preserve
+		// any retained snapshot and clear an older failure without recording data.
+		if (settled === "pending") {
+			usageFailures.delete(provider);
+			notifyUsageSettled();
+			return false;
+		}
 		if (settled === "timeout" || !settled) {
 			usageFailures.add(provider);
 			notifyUsageSettled();

@@ -596,9 +596,8 @@ export function renderUsagePanel(usages: ProviderUsage[], theme: UsageTheme, wid
 	for (const row of rows) {
 		const mark = active?.provider === row.provider ? `${theme.fg(ROLE.LIMIT, ACTIVE_MARK)} ` : "";
 		if (!row.usage) {
-			// A settled refresh that answered nothing is a failure; a provider
-			// whose usage arrives with responses (Anthropic) or that has not
-			// failed keeps its pending note.
+			// Only a failed refresh replaces the pending note. Providers that
+			// have no usage yet (including registered sources) keep it.
 			const note = scope?.failed.has(row.provider) ? USAGE_FETCH_FAILED_NOTE : providerNote(row.provider, registry);
 			lines.push(`${mark}${theme.fg(ROLE.PROVIDER, row.provider)} ${theme.fg(ROLE.SEPARATOR, "·")} ${theme.fg(ROLE.RESET, note)}`);
 			continue;

@@ -6293,6 +6293,47 @@ test("a registered source resolving usage for another provider is rejected witho
 	assert.match(renderFooter(ui), /glm5\.3 ▰+▱+/, "the real nan snapshot must survive a mismatched acme-cloud resolution untouched");
 });
 
+test("a registered source returning undefined keeps its pending note and clears an earlier failure", async () => {
+	const { pi, handlers, commands } = fakePi();
+	let now = 1_788_600_000_000;
+	let fail = false;
+	gentleShell(pi, { GENTLE_PI_SHELL_CHANGES_WATCH_MS: "off" }, { now: () => now });
+	pi.events.emit(USAGE_SOURCE_EVENT, {
+		schema: USAGE_SOURCE_SCHEMA,
+		provider: "acme-cloud",
+		pendingNote: "usage arrives with the first response",
+		fetch: async () => {
+			if (fail) throw new Error("acme is down");
+			return undefined;
+		},
+	});
+	const { ctx, ui } = fakeContext({ token: "acme-token" });
+	(ctx as unknown as { model: { provider: string } }).model.provider = "acme-cloud";
+	await fire(handlers, "session_start", ctx);
+	await settle();
+
+	const opened = commands.get("gentle:usage")!.handler("", ctx);
+	await settle();
+	try {
+		assert.match(openPanelLines(ui)[1], /acme-cloud · usage arrives with the first response/);
+		fail = true;
+		now += 6 * 60_000;
+		await fire(handlers, "agent_end", ctx);
+		await settle();
+		assert.match(openPanelLines(ui)[1], /acme-cloud · fetch failed · r to retry/);
+
+		fail = false;
+		now += 6 * 60_000;
+		await fire(handlers, "agent_end", ctx);
+		await settle();
+		assert.match(openPanelLines(ui)[1], /acme-cloud · usage arrives with the first response/);
+		assert.doesNotMatch(openPanelLines(ui)[1], /fetch failed/);
+	} finally {
+		ui.closeOverlay?.();
+		await opened;
+	}
+});
+
 test("gentleShell leaves a generic failure note when a registered source resolves a malformed usage", async () => {
 	const { pi, handlers, commands } = fakePi();
 	gentleShell(pi, { GENTLE_PI_SHELL_CHANGES_WATCH_MS: "off" }, { now: () => 1_788_600_000_000 });
