@@ -50,7 +50,7 @@ import { stripAnsi } from "../lib/terminal-theme.ts";
 import { oddPhaseRegistry } from "../lib/odd-phase.ts";
 import { CLAUDE_BRIDGE_PROVIDER, priceBridgeMessage } from "../lib/bridge-cost.ts";
 import { inferOddPhase } from "../lib/odd-phase-inference.ts";
-import { isInteractiveMode } from "../lib/rpc-host.ts";
+import { isInteractiveMode, isInteractiveRpcHost } from "../lib/rpc-host.ts";
 import { gentlePiConfigHome, resolveGentlePiAgentHome } from "../lib/agent-home.ts";
 import { resolveAnimationPolicy, writeAnimationPolicy, type AnimationPolicy } from "../lib/animation-policy.ts";
 import { resolveVimPolicy, writeVimPolicy, type VimPolicy } from "../lib/vim-policy.ts";
@@ -423,6 +423,7 @@ export interface FooterStatusMemoDeps {
 	jobs: () => RunningJobDisplay[] | undefined;
 	review: () => ReviewSidebarSnapshot | undefined;
 	tracker: () => Pick<WorktreeChangesTracker, "model" | "unbornRoots">;
+	changesUnknown?: () => boolean;
 	visualSettings: () => unknown;
 	cardStyle: () => unknown;
 }
@@ -465,6 +466,7 @@ export function createFooterStatusMemo(deps: FooterStatusMemoDeps): { key(): str
 				const { model: changes, unbornRoots } = deps.tracker();
 				return { fingerprint: changesFingerprint(changes), files: changes.files.length, added: changes.added, deleted: changes.deleted, unbornRoots: unbornRoots.length };
 			})(),
+			deps.changesUnknown?.(),
 			deps.visualSettings(),
 			deps.cardStyle(),
 		]);
@@ -475,7 +477,7 @@ export function createFooterStatusMemo(deps: FooterStatusMemoDeps): { key(): str
 		const tracker = deps.tracker();
 		const built: ShellBarModel = {
 			...buildShellBarModel(pi, ctx, footerData, { dirty: tracker.model.files.length, usage: deps.usage(), profile: deps.profile(), profileTier: deps.profileTier?.(), jobs: deps.jobs() }),
-			changes: { files: tracker.model.files.length, added: tracker.model.added, deleted: tracker.model.deleted },
+			changes: { files: tracker.model.files.length, added: tracker.model.added, deleted: tracker.model.deleted, ...(deps.changesUnknown?.() ? { unknown: true } : {}) },
 			review: deps.review(),
 		};
 		cache = { key: k, model: built };
@@ -2545,6 +2547,7 @@ export default function gentleShell(pi: ExtensionAPI, env: NodeJS.ProcessEnv = p
 	let changes: WorktreeChangesTracker | undefined;
 	let changesGit: { run: ShellDeps["gitRunner"]; dispose(): Promise<void> } | undefined;
 	let changesIdle: ReturnType<typeof createIdleChanges> | undefined;
+	const desktopOwnsGit = (ctx: ExtensionContext) => isInteractiveRpcHost(ctx.mode, env) && env.GENTLE_SHELL_GPUI_GIT_OWNER === "1";
 	let registry: SessionWorktreeRegistry | undefined;
 	let currentContext: ExtensionContext | undefined;
 	let disposeFooter: (() => void) | undefined;
@@ -2748,7 +2751,7 @@ export default function gentleShell(pi: ExtensionAPI, env: NodeJS.ProcessEnv = p
 		changesGit = git;
 		changes = changesTracker(ctx, git.run);
 		const tracker = changes;
-		const idle = changesIdle = createIdleChanges({
+		const idle = changesIdle = desktopOwnsGit(ctx) ? undefined : createIdleChanges({
 			isIdle: () => ctx.isIdle(),
 			refresh: () => trackChangeRefresh(refreshChanges(ctx, true)),
 			// Observe only: returning undefined neither consumes nor rewrites the input.
@@ -2777,6 +2780,7 @@ export default function gentleShell(pi: ExtensionAPI, env: NodeJS.ProcessEnv = p
 				jobs: () => runningJobs?.filter((job) => job.status === undefined),
 				review: () => review,
 				tracker: () => tracker,
+				changesUnknown: () => desktopOwnsGit(ctx) && (tracker.scannedRootCount === 0 || tracker.failedRoots.length > 0 || tracker.untrackedCountsPending),
 				visualSettings: () => visualSettings,
 				cardStyle: () => cardStyle(),
 			});
@@ -3080,7 +3084,7 @@ export default function gentleShell(pi: ExtensionAPI, env: NodeJS.ProcessEnv = p
 			return { ...part,
 				render(width: number) {
 					if (disposed) return [];
-					idle.firstPaint();
+					idle?.firstPaint();
 					// Running-only: a finished tail must never paint a ⧗ 0 jobs row.
 					const compactRunningJobs = runningJobs?.filter((job) => job.status === undefined);
 					if (visualSettings.statusPlacement === "hidden" && (tui as TUI & { mode?: string }).mode !== "fullscreen" && compactRunningJobs?.length) {
@@ -3141,7 +3145,7 @@ export default function gentleShell(pi: ExtensionAPI, env: NodeJS.ProcessEnv = p
 		if (changes !== tracker) return;
 		shown = "";
 		applyChanges(ctx, tracker.model);
-		idle.started();
+		idle?.started();
 	});
 	// Chips still in the submitted draft travel as real image attachments, so
 	// the model sees the image without calling `read` on a temp-file path.
@@ -3945,8 +3949,9 @@ export default function gentleShell(pi: ExtensionAPI, env: NodeJS.ProcessEnv = p
 	});
 	pi.on("agent_end", async (_event, ctx) => {
 		if (registry?.sessionId === ctx.sessionManager.getSessionId()) changesIdle?.turnEnded();
+		// Desktop owns background inventories; explicit requests still refresh.
 		// A slow or failing Git never holds the turn end.
-		trackChangeRefresh(refreshChanges(ctx));
+		if (!desktopOwnsGit(ctx)) trackChangeRefresh(refreshChanges(ctx));
 		void refreshUsage(ctx, false);
 	});
 }
