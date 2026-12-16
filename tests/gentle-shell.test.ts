@@ -5945,6 +5945,36 @@ test("the legacy watch setting does not poll after the idle load; external edits
 	await fire(handlers, "session_shutdown", ctx);
 });
 
+test("desktop-owned interactive RPC skips background Changes but permits an explicit inventory", async () => {
+	const { pi, handlers, commands, git } = fakePi([{ numstat: "4\t2\texternal.ts\n", porcelain: " M external.ts\0" }]);
+	let schedules = 0;
+	gentleShell(pi, { GENTLE_SHELL_INTERACTIVE_HOST: "1", GENTLE_SHELL_GPUI_GIT_OWNER: "1" }, {
+		scheduleChangesIdle: () => { schedules++; return { cancel() {}, unref() {} }; },
+	});
+	const { ctx, ui, overlayReady } = fakeContext();
+	Object.assign(ctx, { mode: "rpc" });
+	await fire(handlers, "session_start", ctx);
+	try {
+		renderFooter(ui);
+		assert.equal(schedules, 0);
+		await fire(handlers, "agent_end", ctx);
+		await changesSettled();
+		assert.equal(git.filter(args => args.includes("status")).length, 0);
+		const opened = commands.get("gentle:changes")!.handler("", ctx);
+		await overlayReady;
+		try {
+			assert.match(ui.overlayView!.render(140).join("\n"), /external\.ts/);
+			assert.equal(git.filter(args => args.includes("status")).length, 1);
+			assert.equal(schedules, 0);
+		} finally {
+			ui.closeOverlay?.();
+			await opened;
+		}
+	} finally {
+		await fire(handlers, "session_shutdown", ctx);
+	}
+});
+
 test("opening Changes does not wait for the quiet timer and its inventory covers the idle load", async () => {
 	const { pi, handlers, commands, git } = fakePi([{ numstat: "4\t2\texternal.ts\n", porcelain: " M external.ts\0" }]);
 	let cancelled = false;
