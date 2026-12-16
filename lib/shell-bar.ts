@@ -27,7 +27,7 @@ export interface ShellBarModel {
 	review?: ReviewSidebarSnapshot;
 	jobs?: RunningJobDisplay[];
 	profile?: string;
-	changes?: { files: number; added: number; deleted: number };
+	changes?: { files: number; added: number; deleted: number; unknown?: boolean };
 	cwd: string;
 	branch: string | null;
 	dirty: number | undefined;
@@ -267,8 +267,8 @@ export function renderShellStatusSections(model: ShellBarModel, theme: ShellBarT
 		const command = options.hovered === "open-changes" ? theme.fg(HOVER_ROLE, "/gentle:changes") : label("/gentle:changes");
 		sections.push({
 			key: "changes",
-			header: header("changes", "Changes", changes?.files ? `${changes.files} ${changes.files === 1 ? "file" : "files"}` : "clean"),
-			rows: [renderPanelRow(width, changes?.files ? `${theme.fg("success", `+${changes.added}`)} ${theme.fg("error", `−${changes.deleted}`)}` : label("no captured changes"), command)],
+			header: header("changes", "Changes", changes?.unknown ? "unknown" : changes?.files ? `${changes.files} ${changes.files === 1 ? "file" : "files"}` : "clean"),
+			rows: [renderPanelRow(width, changes?.unknown ? label("inventory unavailable") : changes?.files ? `${theme.fg("success", `+${changes.added}`)} ${theme.fg("error", `−${changes.deleted}`)}` : label("no captured changes"), command)],
 			openChangesRow: 0,
 		});
 	}
