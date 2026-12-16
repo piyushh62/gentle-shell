@@ -5963,6 +5963,7 @@ test("desktop-owned interactive RPC skips background Changes but permits an expl
 		const opened = commands.get("gentle:changes")!.handler("", ctx);
 		await overlayReady;
 		try {
+			ui.overlayView!.handleInput("\r");
 			assert.match(ui.overlayView!.render(140).join("\n"), /external\.ts/);
 			assert.equal(git.filter(args => args.includes("status")).length, 1);
 			assert.equal(schedules, 0);
